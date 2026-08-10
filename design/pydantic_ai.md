@@ -5,11 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-5.2` / `gpt-5-mini` references are superseded by the shared default.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8101 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target: Pydantic AI had no realtime support at design time (issue #1447, milestoned 2026-08). If it has shipped by build time it may be added as experimental; otherwise keep chat-only with the documented upgrade path.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — Logfire — is additional and never read by the analyzer.
+> * **Voice:** Pydantic AI still ships no realtime API (issue #1447), but the solution DID get a `-voice` target: the shared STT→agent→TTS wrapper (`shared/voice_bridge.py`) on port 8201 — see "As built" below.
+> * **Logging:** dual-track per the root `CLAUDE.md` "Logging" section — the masked JSONL via `shared/logging.py` stays the sole source for core comparison tables, AND native Logfire telemetry runs ON by default as its own comparison dimension (OTLP export to the local collector; the notebook's "Native observability" section reads it).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Ignore the design's CLI chat frontend — the shared Open WebUI frontend replaces it.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/pydantic_ai/` — a `TurnHandler` behind the shared adapter (port 8101, `runtime=embedded`, `gpt-5.4-mini` low reasoning from `shared/config.py`, `PROMPT_VERSION 1.0` from `prompts/`); build notes in `docs/pydantic-ai/practice.md`, deviations in `docs/pydantic-ai/deviations.md`.
+
+* **Kept:** the pydantic-graph node-per-state architecture, four per-state `Agent`s with typed outputs, deterministic `evaluate_offer`, the `FallbackModel` small-first chain, and Logfire tracing shipped as designed.
+* **Changed:** `GraphBuilder` wiring follows pydantic-ai==2.27, not the 2.20 API below (`builder.add(builder.node(...))`, entry via `builder.edge_from(builder.start_node)`, run start via `inputs=`). `pydantic_ai_harness` (`InputGuard`/`OutputGuard`) does not exist on PyPI — replaced with deterministic guards (`solutions/pydantic_ai/guards.py` + `shared/guards.py` `StreamGuard`), same enforcement points.
+* **KB retrieval:** the design's `Embedder` + in-memory cosine became the native-vector path, now behind the shared `KB_RETRIEVAL` knob (`vector` default; degrades to shared-vector/keyword via `data/kb.py`).
+* **Observability:** dual-track — masked JSONL is the sole source for core tables; native telemetry ON by default via `logfire.configure(send_to_logfire="if-token-present", additional_span_processors=[OTLP→local collector, RileyContextSpanProcessor])` + `logfire.instrument_pydantic_ai()`; Logfire cloud dashboard activates with `LOGFIRE_TOKEN`.
+* **Voice:** shared STT→agent→TTS wrapper on port 8201 (chat 8101 + 100), `gpt-4o-mini-transcribe` + `gpt-4o-mini-tts` — supersedes the design's chat-only stance.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 ## 1. Background
 

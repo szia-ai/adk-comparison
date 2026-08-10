@@ -5,10 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-4o-mini`/`gpt-4.1` are stale — use the shared default.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8111 (**proxied**: docker in `platforms/langflow/`; the adapter proxies the run API with streaming (`runtime=proxied`)); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target (voice mode was deprecated in 1.10; the design already uses chat).
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — Langflow's DB-backed traces stay on-platform; optional — is additional and never read by the analyzer.
+> * **Voice:** platform voice mode was deprecated in 1.10, so `make langflow-backend-voice` runs the shared STT → agent → TTS wrapper (port 8211) over the same proxied flow.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — the proxy's masked JSONL (via `shared/logging.py`, PII masking mandatory) is the sole source for core comparison tables; native telemetry (Langflow's DB-backed traces, dumped to `telemetry/` by `make langflow-traces-pull`) is its own comparison dimension.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Commit exported flow JSON to `solutions/langflow/`; apply the design's security hardening notes before exposing beyond localhost.
+
+## As built (2026-08-10)
+
+Repo side as built: proxy handler + 7 custom Python components in `solutions/langflow/`, compose stack in `platforms/langflow/`; the flow itself is built in the Langflow UI per `docs/langflow/build_guide.md` — that canvas build (and the flow JSON export to `solutions/langflow/flows/`) is still pending. Deviations: `docs/langflow/deviations.md`.
+
+- **Kept:** the design's shape — Chat Input → Guardrails → custom `RileyStateRouter` → four per-state Agents with scoped custom tools → per-branch Chat Output; state in per-session JSON files under `RILEY_DATA_DIR`, transitions only in Python tool code; Langflow 1.11.1.
+- **Changed:** model is `gpt-5.4-mini` from `shared/config.py` (pasted into every Agent; not `gpt-4o-mini`); serving is the proxied adapter on port 8111 (`runtime=proxied`, dumb pipe: `LANGFLOW_API_BASE` + `LANGFLOW_API_KEY` as `x-api-key` + `LANGFLOW_FLOW_ID`, `?stream=true` with a non-streaming fallback); compose requires `LANGFLOW_SUPERUSER_PASSWORD`; rules constants are transcribed into the components (they can't import repo modules); no native model fallback — escalation is a manual model swap.
+- **KB retrieval:** Langflow **Knowledge Base** `objections-kb` (default Chroma + embeddings), ingested once via the KB Loader flow — not the shared keyword search; noted in deviations.
+- **Observability:** the proxy writes the masked JSONL (component/tool spans are invisible to it); Langflow has no OTLP export, so its DB-backed traces are dumped by `make langflow-traces-pull` → `telemetry/langflow_traces.json` and read content-stripped by `analysis.telemetry.load_langflow_traces` (the analyzer still reads files only). Live surface: the flow's trace/activity pane at http://localhost:7860. `LANGFLOW_LOG_REDACT_KEYS` redacts logs only, not traces — the instance stays local.
+- **Voice:** shared STT → agent → TTS wrapper (`make langflow-backend-voice`, port 8211) over the same proxied flow — no platform voice mode (deprecated in 1.10).
+
+The body below is the original pre-implementation design, kept verbatim.
 
 
 ## 1. Background

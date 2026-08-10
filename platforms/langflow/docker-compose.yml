@@ -1,0 +1,31 @@
+# Langflow stack for the Riley build (`make langflow-up`).
+#
+# Bind mounts:
+# - custom_components: the 7 Riley components (read-only) — loaded at startup,
+#   restart the container after editing them.
+# - riley_data: fixtures (synced from data/ by `make langflow-up`) + per-session
+#   state files the components write; the UAT notes can inspect them from the host.
+services:
+  langflow:
+    image: langflowai/langflow:1.11.1
+    ports:
+      - "7860:7860"
+    environment:
+      LANGFLOW_COMPONENTS_PATH: /app/custom_components
+      RILEY_DATA_DIR: /app/riley_data
+      LANGFLOW_SUPERUSER: admin
+      LANGFLOW_SUPERUSER_PASSWORD: ${LANGFLOW_SUPERUSER_PASSWORD:?set in .env}
+      LANGFLOW_LOG_REDACT_KEYS: dob,date_of_birth,account_number
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set in .env}
+    volumes:
+      - langflow_data:/app/langflow
+      - ../../solutions/langflow/custom_components:/app/custom_components:ro
+      - ./riley_data:/app/riley_data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:7860/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+
+volumes:
+  langflow_data: {}

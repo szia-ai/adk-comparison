@@ -5,11 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-5.4-nano` becomes the commented alternative; default is the shared `gpt-5.4-mini`.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8108 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — tracing integrations (optional, off by default) — is additional and never read by the analyzer.
+> * **Voice:** `make haystack-backend-voice` — the shared framework-free STT → agent → TTS bridge (`shared/voice_bridge.py`) on port 8208; Haystack has no native realtime path.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — the masked shared JSONL via `shared/logging.py` (PII masking mandatory) is the sole source for core comparison tables, and native telemetry runs ON by default as its own comparison dimension.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Serve via the shared adapter for symmetry; Hayhooks' own OpenAI-compatible serving is worth a mention in `docs/`, but the comparison uses the shared adapter like everyone else.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/haystack/`; build notes in `docs/haystack/practice.md`, deviations in `docs/haystack/deviations.md`.
+
+* **Kept:** the Haystack 3.0 showcase — negotiation `Agent` over plain `@tool` functions with `state_schema`/`inputs_from_state`, `exit_conditions`, `FallbackChatGenerator`, `streaming_callback`; the LLM-free TransitionEngine (`session.apply_transition`); served embedded behind the shared adapter on port 8108 with `gpt-5.4-mini` (low) from `shared/config.py` and PROMPT_VERSION 1.0 from `prompts/`.
+* **Changed:** ConditionalRouter pipeline → direct handler phase dispatch (the design's own documented fallback for 3.0 API churn); greeting/verification are scripted lines + classifier/extractor helper calls, not per-state Agents (fewer pre-verification free-text surfaces); ConfirmationHook off and `record_agreement` persists to the shared store (comparable turn counts, shared fixtures); state rides an injected `session` dict with tool writes through a handler-bound channel (live propagation flagged for verification in practice.md) plus deterministic handler prechecks and a StreamGuard on the negotiation stream.
+* **KB retrieval:** native `InMemoryDocumentStore` + `OpenAIDocumentEmbedder`/`OpenAITextEmbedder` + `InMemoryEmbeddingRetriever` (top_k=2) inside the plain tool with thread-safe lazy init — `ComponentTool` can't chain embedder → retriever; behind the `KB_RETRIEVAL` knob, degrading to shared-vector/keyword.
+* **Observability:** haystack-ai 3.0 ships no OTel tracer, so `solutions/haystack/telemetry.py` implements the `haystack.tracing` Tracer/Span protocol on OTel (`RileyOtelTracer`, spans carry `riley.bridge=true`), installed via `enable_tracing`; `HAYSTACK_CONTENT_TRACING_ENABLED` stays unset (no component I/O content) and the upstream Langfuse integration is skipped.
+* **Voice:** shared STT → agent → TTS wrapper, `make haystack-backend-voice`, port 8208.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 ## 1. Background
 

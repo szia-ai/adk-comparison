@@ -6,9 +6,20 @@
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-5.6-*` judge references are superseded — the judge is the shared `JUDGE_MODEL`; conversation default is the shared `gpt-5.4-mini`.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8104 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
 > * **Voice:** `-voice` target: `RealtimeAgent` per the design, bridged server-side to the shared WS PCM16 protocol so the shared voice page works.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — OpenAI Traces dashboard (fine to leave on; never read by the analyzer) — is additional and never read by the analyzer.
+> * **Logging:** dual-track per the root `CLAUDE.md` "Logging" section — the masked JSONL via `shared/logging.py` stays the sole source for core comparison tables, AND native telemetry runs ON by default as its own comparison dimension (SDK traces to the OpenAI Traces dashboard + a local OTel bridge the notebook's "Native observability" section reads).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/openai_agents/` — a `TurnHandler` behind the shared adapter (port 8104, `runtime=embedded`, `gpt-5.4-mini` low reasoning from `shared/config.py`, `PROMPT_VERSION 1.0` from `prompts/`); build notes in `docs/openai-agents/practice.md`, deviations in `docs/openai-agents/deviations.md`.
+
+* **Kept:** the four-`Agent` shape (Greeting/Verification/Negotiation/Closing) with state-scoped tools and `is_enabled`-gated `handoff()`s (`on_handoff` callbacks log `state_transition`), `SQLiteSession` memory, the fallback rerun via `RunConfig(model=...)`, and `RunConfig(workflow_name="riley-debt-collection", group_id=session_id)`.
+* **Changed:** the input guardrail is a deterministic regex, not the design's LLM classifier agent (would add a model call per turn — cost/latency fairness); negotiation turn counting moved from `evaluate_offer` into the turn driver (uniform +1 per user turn); `RECOMMENDED_PROMPT_PREFIX` is prepended to the canonical prompts (SDK-required handoff glue). Full list in deviations.md.
+* **KB retrieval:** hosted `FileSearchTool(vector_store_ids=[RILEY_VS_ID], max_num_results=2)` when `RILEY_VS_ID` is provisioned and `KB_RETRIEVAL=vector`, with one platform-required instruction line mapping `objection_kb_search` → `file_search` (see deviations.md); otherwise the shared engine function tool. Hosted calls are logged from run items as `retrieval: hosted-file-search` under the uniform tool name.
+* **Observability:** dual-track — masked JSONL is the sole source for core tables; SDK traces export to the OpenAI Traces dashboard by default (rides `OPENAI_API_KEY`; grouped by session via `RunConfig.group_id`, so the session id is the cross-reference key — no `telemetry_link` event); local spans via `OtelBridgeProcessor` (`solutions/openai_agents/telemetry.py`), labeled `riley.bridge=true`.
+* **Voice:** native `RealtimeAgent` bridge on port 8204 (`gpt-realtime-2.1`, `gpt-4o-mini-transcribe`, voice `ash`); the voice bridge keeps the function KB tool.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 Target framework: `openai-agents` **0.19.0** (Python ≥3.10), checked 2026-08-04.
 

@@ -5,10 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — configure the OpenAI Chat Model node with the shared default (record the pasted value and `PROMPT_VERSION` in `docs/n8n/`).
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8109 (**proxied**: docker compose in `platforms/n8n/` (`make n8n-up`), build on the canvas per the design, expose the chat webhook; the adapter proxies it (`runtime=proxied` — TTFT includes platform+network overhead, annotated by the analyzer)); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target (the Vapi/Retell pattern stays documentation-only).
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — n8n execution logs / Insights stay on-platform; comparison metrics come from the proxy's JSONL — is additional and never read by the analyzer.
+> * **Voice:** `make n8n-backend-voice` — the shared STT→agent→TTS bridge (`shared/voice_bridge.py`) on port 8209, riding the same webhook through the 8109 proxy; the Vapi/Retell pattern below stays documentation-only.
+> * **Logging:** dual-track per `CLAUDE.md` § Logging — the proxy emits the masked JSONL via `shared/logging.py` (PII masking mandatory; sole source for the core tables), and native telemetry runs ON: compose exports n8n's OTel spans to the local collector for the notebook's "Native observability" section, while the Executions UI / Insights stay on-platform.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Commit the exported workflow JSON to `solutions/n8n/` after every meaningful change.
+
+## As built (2026-08-10)
+
+Repo side as built — compose stack in `platforms/n8n/`, proxy adapter + seed generators in `solutions/n8n/`; the workflows themselves are a manual n8n-UI build per `docs/n8n/build_guide.md` (pending — `solutions/n8n/workflows/` awaits the exported JSON); deviations pre-seeded in `docs/n8n/deviations.md`.
+
+- **Kept:** the design's shape, carried into the build guide: Data Table `sessions` + Switch + Code transition gate ("LLM proposes, code disposes"), 4 AI Agent nodes with per-state prompts pasted from `prompts/` (PROMPT_VERSION checklist in the guide), 5 typed sub-workflow tools, and the shared `gpt-5.4-mini` default (low) with Enable Fallback Model → `gpt-5.4`.
+- **Changed:** no streaming — the Chat Trigger responds when the last node finishes, so the 8109 proxy (`runtime=proxied`, Basic Auth to `N8N_CHAT_WEBHOOK_URL` via `N8N_CHAT_AUTH_USER/_PASSWORD`) synthesizes a single SSE chunk and flags TTFT degenerate; fixtures + rules constants are embedded as generated literals (`python -m solutions.n8n.generate_seed_workflow` → `seed_fixtures.code.js`/`kb_items.code.js`; 2.x Code nodes read neither env nor files); compose pins n8n 2.28.5 with `N8N_ENCRYPTION_KEY` from `.env` so the data volume stays decryptable.
+- **KB retrieval:** in-memory Simple Vector Store in Retrieve-Documents-as-Tool mode (`objection_kb_search`, limit 3, OpenAI `text-embedding-3-small`) fed from generated `data/` items — platform-native vector, not the shared store's keyword path; re-ingest after every n8n restart.
+- **Observability:** dual-track — the proxy's masked JSONL is the sole core-table source but envelope-limited (`state_transition`/`outcome` only; token/tool traces stay in n8n's execution data, no `telemetry_link`); native OTel is wired in compose (`N8N_OTEL_ENABLED=true` → local collector at `host.docker.internal:4318`; verify env names against the fetched image), spans land in `telemetry/spans.jsonl` via `make otel-up`; the Executions UI is the primary inspection surface, Insights is paid.
+- **Voice:** shared STT→agent→TTS wrapper on port 8209 (`make n8n-backend-voice`, generic `shared/voice_bridge.py`) riding the same 8109 → webhook path; no native realtime.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 
 Implementation spec for a coding agent. Target platform: **n8n 2.x** (tested against the 2.28–2.33 line, Aug 2026). Everything below uses current, verified n8n node names and settings. n8n is a visual tool: "code skeletons" here are numbered build steps plus JSON fragments in n8n's export format (importable via canvas paste). A Claude-Code-driven build can either (a) drive the UI per these steps, or (b) generate full workflow JSON and import it via the editor or the public REST API (`POST /api/v1/workflows`, header `X-N8N-API-KEY`).

@@ -5,10 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-4o-mini`/`gpt-4o` are stale — use the shared default.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8106 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — CrewAI cloud tracing — set `tracing=False`; comparison uses the common JSONL only — is additional and never read by the analyzer.
+> * **Voice:** `make crewai-backend-voice` runs the shared STT→agent→TTS wrapper (`shared/voice_bridge.py`) on port 8206; speech models logged.
+> * **Logging:** dual-track per `CLAUDE.md` "Logging" — the masked JSONL from `shared/logging.py` is the sole source for core comparison tables, and native telemetry runs ON by default (what that means for crewai: see "As built" below).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Keep memory/storage local to `solutions/crewai/` (storage dir env); do not log in to the AMP platform for comparison runs.
+
+## As built (2026-08-10)
+
+Implementation lives in `solutions/crewai/` — `CrewAIHandler` behind the shared adapter on port 8106 (`runtime=embedded`), `gpt-5.4-mini` low from `shared/config.py`, `PROMPT_VERSION` prompts from `prompts/`; build notes in `docs/crewai/practice.md`, drift log in `docs/crewai/deviations.md`.
+
+* **Kept:** `RileyFlow` (`@start` → `@router` → per-phase `@listen`), one kickoff per user turn, deterministic Python transitions and tool gating, phase-scoped agents with per-phase tool subsets, and the escalation retry (one retry on the larger model, logged `fallback=true`).
+* **Changed:** `@persist()` → handler-held state dumps + a fresh Flow per turn (`kickoff(inputs=…)` rehydration underdocumented, reused instances undefined); greeting/identity via label/JSON helper calls instead of `response_format` (fewer moving parts on crewai 1.15.14); no token streaming — `kickoff` returns whole replies (TTFT degenerate, whole-reply `guard_reply` instead of the shared `StreamGuard`); `Agent.kickoff` may return a coroutine on 1.15 — the helper awaits either.
+* **KB retrieval:** native crewai `Knowledge` (Chroma + OpenAI embeddings), one `StringKnowledgeSource` per entry (`[i] title\nguidance` — a single-file source would collapse into one chunk), queried from the existing `objection_kb_search` tool via `Knowledge.query([q], results_limit=2, score_threshold=0.0)` (the 0.6 default cutoff disabled for cross-solution parity); agent-attached knowledge rejected — it fires on every kickoff and breaks `tool_call` logging parity. Behind the `KB_RETRIEVAL` knob, degrading to shared-vector/keyword.
+* **Observability:** crewai ships no OTLP export and its flagship tracing sits behind an app.crewai.com login (stays OFF — account wall, documented); local spans come from our event-bus bridge (`solutions/crewai/telemetry.py`): LLM spans paired by event `call_id` (crewai dispatches handlers on a thread pool), tool spans built retroactively from `ToolUsageFinishedEvent` timestamps, `riley.bridge=true`, no message bodies.
+* **Voice:** shared STT→agent→TTS wrapper on port 8206 (`make crewai-backend-voice`); actual speech models logged per turn.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 
 Target framework: **crewai 1.15.8** (PyPI, 2026-07-28), Python >=3.10 <3.14. Docs: https://docs.crewai.com (pinned pages: /v1.15.2/en/...).

@@ -18,11 +18,12 @@ prompts/                 ← canonical prompt base (PROMPT_VERSION header), used
 data/                    ← shared fixtures (debtors, rules, objections.md) + the shared store (e.g., SQLAlchemy/SQLite) all tools query
 shared/                  ← framework-free only: config.py, logging.py, adapter base (FastAPI), fixture loader
 solutions/<slug>/        ← one folder per solution (code + exported artifacts)
-platforms/<slug>/        ← docker-compose for n8n / dify / langflow
+platforms/<slug>/        ← docker-compose for n8n / dify / langflow + the local otel collector
 frontends/chat|voice/    ← shared Open WebUI config + minimal voice page
 tests/                   ← shared UAT harness + 3 debtor personas
 analysis/                ← compare.ipynb + importable helper modules
 logs/<slug>/             ← JSONL logs (gitignored)
+telemetry/               ← native span exports from the otel collector (gitignored, local only)
 docs/<solution>/         ← theory + practice + deviations.md
 ```
 
@@ -33,7 +34,7 @@ docs/<solution>/         ← theory + practice + deviations.md
 * One optional-dependency group per code solution (`pydantic-ai`, `langgraph`, `strands`, `openai-agents`, `google-adk`, `crewai`, `agent-framework`, `haystack`) + `all`. Irreconcilable pin conflicts → that solution gets an extra excluded from `all`, documented in README.
 * Visual platforms run via Docker Compose in `platforms/`, never inside the venv. Falcon Builder is SaaS-only.
 * Lint/format: **ruff** via **pre-commit**. Never commit `.env`, `.venv/`, `logs/`.
-* One `.env` (gitignored) + committed `.env.example` with every key commented: `OPENAI_API_KEY` (required), `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `AWS_*` (optional), `N8N_CHAT_WEBHOOK_URL`, `DIFY_API_BASE`+`DIFY_API_KEY`, `LANGFLOW_API_BASE`+`LANGFLOW_API_KEY`+`LANGFLOW_FLOW_ID`, `FALCON_WEBHOOK_URL`+`FALCON_TOKEN`, `DEFAULT_MODEL`, `DEFAULT_REASONING`, `JUDGE_MODEL`, `LOG_DIR`, optional tracing keys (`LOGFIRE_TOKEN`, `LANGSMITH_API_KEY`, …) off by default.
+* One `.env` (gitignored) + committed `.env.example` with every key commented: `OPENAI_API_KEY` (required), `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `AWS_*` (optional), `N8N_CHAT_WEBHOOK_URL`, `DIFY_API_BASE`+`DIFY_API_KEY`, `LANGFLOW_API_BASE`+`LANGFLOW_API_KEY`+`LANGFLOW_FLOW_ID`, `FALCON_WEBHOOK_URL`+`FALCON_TOKEN`, `DEFAULT_MODEL`, `DEFAULT_REASONING`, `JUDGE_MODEL`, `LOG_DIR`, `KB_RETRIEVAL` (+`RILEY_VS_ID`), `TELEMETRY_ENABLED`+`OTEL_EXPORTER_OTLP_ENDPOINT`, cloud telemetry sink keys (`LOGFIRE_TOKEN`, `LANGSMITH_API_KEY`) that activate their dashboards when present.
 
 ## Models — one shared config
 
@@ -50,21 +51,24 @@ All model choices live in `shared/config.py` (from `.env`); it **overrides every
 * Code solutions: adapter calls the framework in-process (`runtime=embedded`). Platform solutions: adapter proxies the platform's API (`runtime=proxied`), streaming through and logging both sides.
 * Voice: any solution may have a `-voice` target — native realtime APIs where the platform has them (openai-agents, google-adk, strands-experimental), otherwise an STT → agent → TTS wrapper using any speech models; always log the speech/realtime models used. The process exposes `WS /voice` — 16 kHz PCM16 frames in/out + JSON control (`turn_start`, `interrupt`, `turn_end`). Skipping voice for a solution is fine; note why in its docs.
 * Adapters are dumb pipes: no prompts, no business logic, no extra retries — transport translation + logging only.
-* Makefile targets: `setup`, `<slug>-backend[-voice]`, `n8n-up|dify-up|langflow-up`, `frontend-chat`, `frontend-voice`, `uat SOLUTION=<slug> [SESSIONS=n]`, `analyze`, `clean-logs`. Each ≤ a few lines.
+* Makefile targets: `setup`, `build-kb`, `<slug>-backend[-voice]`, `n8n-up|dify-up|langflow-up`, `otel-up|otel-down`, `langflow-traces-pull`, `frontend-chat`, `frontend-voice`, `uat SOLUTION=<slug> [SESSIONS=n]`, `analyze`, `clean-logs`. Each ≤ a few lines.
 * Frontends: Open WebUI (docker) with the 12 endpoints configured; one minimal static voice page (mic → WS → playback, barge-in on `interrupt`).
 
-## Logging — one JSONL schema
+## Logging — dual-track
 
-`shared/logging.py` → `logs/<slug>/<ISO-ts>_<mode>.jsonl`, one event per line. Native tracing (Logfire, LangSmith, OTel, dashboards) is optional, env-gated, off by default — the analyzer reads only the common JSONL.
+**Track 1 — shared JSONL (the comparison source).** `shared/logging.py` → `logs/<slug>/<ISO-ts>_<mode>.jsonl`, one event per line. The SOLE source for every core cross-solution table (TTFT, tokens, gates, judge scores) — proxies and PII masking depend on it.
 
 * Required fields: `ts, solution, runtime, run_id, session_id, turn_id, mode(text|voice), run_type(manual|uat), model, event` + payload.
-* Events: `session_start` (settings snapshot), `turn_start`, `first_token` (first **assistant content** token/audio — tool-call deltas don't count; adapter computes `ttft_ms`), `model_call` (model, latency, tokens, `fallback`), `tool_call`, `state_transition`, `guardrail`, `turn_end`, `outcome`, `error`.
+* Events: `session_start` (settings snapshot incl. telemetry status), `turn_start`, `first_token` (first **assistant content** token/audio — tool-call deltas don't count; adapter computes `ttft_ms`), `model_call` (model, latency, tokens, `fallback`), `tool_call`, `state_transition`, `guardrail`, `turn_end`, `outcome`, `error`, `telemetry_link` (native-system correlation ids).
 * **PII masking mandatory** (DOB → `1985-**-**`, account → `***4821`) — public repo.
-* Analyzer contract (`analysis/compare.ipynb`): filters for datetime period, model, mode, solution, `run_type`; outputs TTFT/turn-time stats (annotated embedded/proxied — not directly comparable), token/cost/tool/error stats, state-coverage and gate-violation tables, and `JUDGE_MODEL`-scored quality (identical rubric) from masked transcripts. Reads logs only; never runs solutions. Notebook logic lives in importable `analysis/*.py` modules.
+
+**Track 2 — native telemetry (its own comparison dimension).** Each platform's own observability runs ON by default (`TELEMETRY_ENABLED=true`): native OTel/SDK mechanisms export to the local collector (`make otel-up` → `telemetry/spans.jsonl`); flagship cloud sinks (Logfire, LangSmith, OpenAI traces) additionally activate when their keys exist. `shared/telemetry.py` (opentelemetry-sdk only) stamps `riley.*` correlation attrs; bridges we wrote (openai-agents, crewai, haystack) are labeled `riley.bridge=true` so the comparison doesn't overcredit. Telemetry init is fail-silent with bounded timeouts — a missing collector must never affect a run. Native spans may carry raw content: they stay local/gitignored; the masked JSONL is the only publishable artifact; dashboard screenshots only from synthetic sessions. Qualitative comparison: `docs/monitoring.md`.
+
+* Analyzer contract (`analysis/compare.ipynb`): filters for datetime period, model, mode, solution, `run_type`; outputs TTFT/turn-time stats (annotated embedded/proxied — not directly comparable), token/cost/tool/error stats, state-coverage and gate-violation tables, and `JUDGE_MODEL`-scored quality (identical rubric) from masked transcripts — all from JSONL only. A final "Native observability" section reads `telemetry/` files (availability matrix, spans-per-turn, correlation coverage). Reads files only; never runs solutions (langflow's no-OTLP traces arrive via `make langflow-traces-pull` dump-to-file). Notebook logic lives in importable `analysis/*.py` modules.
 
 ## Fairness rules
 
-1. `shared/` stays framework-free (FastAPI + stdlib + OpenAI client for the judge only). No framework A helpers in framework B's folder.
+1. `shared/` stays framework-free (FastAPI + stdlib + OpenAI client for the judge + opentelemetry-sdk for the neutral telemetry plumbing only). No framework A helpers in framework B's folder.
 2. Prompts come from `prompts/`; visual platforms get them pasted — record the pasted `PROMPT_VERSION` in `docs/<solution>/`. Only platform-required syntax may differ, documented.
 3. Identical `data/` fixtures everywhere, queried through the shared store rather than re-hardcoded per solution; note any import/format transformation (visual platforms may need HTTP tool nodes or file import).
 4. Same temperature/max-token settings where exposed (from `shared/config.py`); log effective settings; note where not exposed.

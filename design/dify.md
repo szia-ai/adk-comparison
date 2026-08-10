@@ -5,11 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-4o-mini`/`gpt-4o` are stale — use the shared default in the LLM nodes.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8110 (**proxied**: docker compose in `platforms/dify/` (`make dify-up`); the adapter proxies the Service API with SSE streaming (`runtime=proxied`)); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target (Dify's STT/TTS toggle is turn-based; note it in `docs/`).
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — Dify logs + APM exporters optional — is additional and never read by the analyzer.
+> * **Voice:** `-voice` target via the shared STT→agent→TTS wrapper (`make dify-backend-voice`, port 8210); Dify's own STT/TTS toggle stays turn-based — no native realtime path.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — masked JSONL via `shared/logging.py` (PII masking mandatory) is the sole source for core comparison tables; native telemetry (Dify console Logs/Monitoring + platform OTLP) runs ON by default as its own comparison dimension.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Commit the exported DSL YAML to `solutions/dify/`; the design's FastAPI mock-tool backend stays but moves under `solutions/dify/tools_api/` with its port registered in the Makefile.
 
+## As built (2026-08-10)
+
+Repo side as built: proxy adapter + tools API in `solutions/dify/`, stack/env prep in `platforms/dify/`; the Chatflow app itself is built by hand in the Dify console per `docs/dify/build_guide.md` (console build pending — export the DSL to `solutions/dify/riley-collections.yml` when done). Deviations: `docs/dify/deviations.md`.
+
+- **Kept:** the design's Chatflow shape — conversation variables + IF/ELSE + Variable Assigner as the emulated FSM, Question Classifier intent gate, Agent node (Function Calling) with Custom Tools, retry + fail-branch fallback to `gpt-5.4` on the outcome-extractor LLM node; business tools run in the repo's FastAPI tools API (port 8078, `make dify-tools-api`) backed by the shared store, with server-side verification gating (401).
+- **Changed:** serving is the shared proxied adapter on port 8110 (`runtime=proxied`, real SSE passthrough, dumb pipe — `solutions/dify/handler.py`); the model is the shared `gpt-5.4-mini` set in the console nodes per `shared/config.py`; the proxy logs usage from `message_end` (no per-node model ids) and reads `current_state`/`outcome` back once per turn via the conversation-variables API.
+- **KB retrieval:** Dify's native Knowledge base serves the objection KB platform-side (`data/objections.md` imported per the build guide; hybrid retrieval, Top K 3); the shared `KB_RETRIEVAL` knob governs the coded solutions only, and KBs are not part of the DSL export.
+- **Observability:** dual-track — the proxy's masked JSONL is the comparison source and emits `telemetry_link` with the Dify `conversation_id` on first discovery so JSONL sessions match console Logs entries; in-product Logs & Monitoring pages are the primary surface; platform-side OTLP is prepped in `platforms/dify/dify.env.example` (`ENABLE_OTEL`/`OTLP_BASE_ENDPOINT`, names to verify at 1.16); CE stores raw node I/O unredacted — local only.
+- **Voice:** shared STT→agent→TTS wrapper on port 8210 (`make dify-backend-voice`); Dify's own STT/TTS toggle stays turn-based — no native realtime path.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 Target platform: **Dify Community Edition v1.16.1** (self-hosted via Docker Compose) or Dify Cloud on the same feature line. Dify is a visual platform: the core deliverable is a **Chatflow** built on the canvas (exportable as YAML DSL), plus a small FastAPI mock backend registered as a Custom Tool, and a pytest UAT harness driving the Service API.
 

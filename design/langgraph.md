@@ -5,11 +5,23 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — pin all IDs via `shared/config.py`; the design's Claude-Sonnet fallback chain stays, as logged fallback.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8102 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target by default; the design's LiveKit path is a documented stretch goal, not part of comparison runs.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — LangSmith (env-gated, off by default) — is additional and never read by the analyzer.
+> * **Voice:** `-voice` target via the shared STT→agent→TTS wrapper (`make langgraph-backend-voice`, port 8202); the design's LiveKit path stays a documented stretch goal.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — masked JSONL via `shared/logging.py` is the sole source for core comparison tables; native telemetry (LangSmith/OTel) runs ON by default as its own comparison dimension.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Keep the design's `invoke`/`__interrupt__` turn pattern behind the adapter; checkpointer = SQLite file under `solutions/langgraph/`.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/langgraph/`; build notes in `docs/langgraph/practice.md`, deviations in `docs/langgraph/deviations.md`.
+
+- **Kept:** `StateGraph` with hard-gated nodes; the `interrupt()`/`Command(resume=...)` turn protocol; checkpointer-backed sessions (`AsyncSqliteSaver`, `thread_id == session_id`); scripted GREETING/VERIFICATION with a `create_agent` negotiation subgraph.
+- **Changed:** token deltas stream only from the negotiation agent (namespace filter `"negotiation"` over `checkpoint_ns`+`langgraph_node`, guarded whole-reply fallback) since scripted turns arrive whole via interrupt payloads; deterministic prechecks (call-ended short-circuit, shared stream/reply guards) live in the handler; fallback model is the shared OpenAI `FALLBACK_MODEL`, not Anthropic Sonnet (single-provider fairness).
+- **KB retrieval:** native-vector via langchain `InMemoryVectorStore` + `OpenAIEmbeddings` (`asimilarity_search_with_score`, k=2) behind the shared `KB_RETRIEVAL` knob, degrading to shared-vector/keyword via `data/kb.py`.
+- **Observability:** dual-track; LangSmith tracing + its OTel side-channel activate only when `LANGSMITH_API_KEY` exists (`LANGSMITH_PROJECT=riley-langgraph` pinned in `app.py`), without the key local spans are sparse (documented asymmetry); the handler passes `riley.*` ids via config `metadata`.
+- **Voice:** shared STT→agent→TTS wrapper on port 8202 (`make langgraph-backend-voice`); no native realtime runtime.
+- **Serving:** `TurnHandler` behind the shared adapter on port 8102, `runtime=embedded`; model `gpt-5.4-mini` (low reasoning) from `shared/config.py`; prompts from `prompts/` (PROMPT_VERSION 1.0).
+
+The body below is the original pre-implementation design, kept verbatim.
 
 ## 1. Background
 

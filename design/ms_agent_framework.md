@@ -5,10 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gpt-5-mini` is superseded by the shared default; use the plain OpenAI chat client (Azure optional).
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8107 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target by default; Azure Voice Live remains a documented path in `docs/`.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — OTel / DevUI (the design's `localhost:4317` collector is optional, off by default) — is additional and never read by the analyzer.
+> * **Voice:** `-voice` target via the shared STT→agent→TTS bridge (`WS /voice`, port 8207); Azure Voice Live remains a documented path in `docs/`.
+> * **Logging:** dual-track per `CLAUDE.md` "Logging" — masked JSONL via `shared/logging.py` stays the sole source for core comparison tables; native OTel telemetry additionally runs ON by default as its own comparison dimension (local collector, gitignored).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/agent_framework/`; build notes in `docs/agent-framework/practice.md`, deviations in `docs/agent-framework/deviations.md`.
+
+* **Kept:** the per-state shape — four `Executor`s, each owning a small-model `Agent` with a state-scoped tool set, on a `WorkflowBuilder` graph with conditional edges; debtor turns via `ctx.request_info` + `@response_handler`; deterministic gates (3-attempt verification, offer math) in executor/handler code, not the LLM; prompts from `prompts/` (PROMPT_VERSION 1.0); `gpt-5.4-mini` (low) from `shared/config.py`.
+* **Changed:** installed as `agent-framework-core==1.13.0` + `agent-framework-openai==1.12.0` — the `agent-framework` metapackage caps `fastapi<0.140` (via its ag-ui component) and pulls pre-release Azure deps (README). Turn-level streaming only (replies travel as request_info payloads; TTFT degenerate), so guardrails are the shared whole-turn output guard (`shared.guards.guard_reply`) rather than `AgentMiddleware`, and fallback is a full-call rerun on the larger model rather than result-override middleware. Greeting classification / identity extraction use JSON-in-prompt parsing (`response_format` unverified on 1.13); checkpointing off for comparison runs (pickle-based).
+* **KB retrieval:** MAF core has no local RAG primitive — `objection_kb_search` uses the shared embedding engine (`data/kb.py`) behind the `KB_RETRIEVAL` knob; `tool_call` events carry the label (`shared-vector`, degrading to keyword).
+* **Observability:** dual-track. Native gen_ai-semconv OTel via `agent_framework.observability.configure_otel_providers()` with `ENABLE_INSTRUMENTATION=true`; `ENABLE_SENSITIVE_DATA` stays unset — no prompt/completion content in spans, the most privacy-conscious default of the 8 SDKs. `telemetry.pin_env` pins `OTEL_SERVICE_NAME=riley-agent-framework`; DevUI / Azure Monitor out of scope, local Jaeger debug profile for eyeballing.
+* **Voice:** shared STT→agent→TTS wrapper (`make agent-framework-backend-voice`, port 8207); no native realtime path.
+* **Serving:** `AgentFrameworkHandler` (TurnHandler) behind the shared adapter on port 8107, `runtime=embedded`.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 ## 1. Background
 

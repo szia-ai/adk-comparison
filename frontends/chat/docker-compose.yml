@@ -1,0 +1,40 @@
+# Open WebUI with all 12 Riley backends pre-provisioned.
+#
+# Quirks encoded here (do not "simplify"):
+# - WEBUI_AUTH=false only works on a FRESH volume — wipe `open-webui` if you
+#   ever ran with auth on.
+# - ENABLE_PERSISTENT_CONFIG=false keeps env vars the source of truth; without
+#   it Open WebUI copies env to its DB on first boot and ignores changes.
+# - OPENAI_API_KEYS must have the same number of ;-separated entries as
+#   OPENAI_API_BASE_URLS (adapters ignore auth; "dummy" is fine).
+# - Task-generation flags are off so housekeeping calls don't pollute the
+#   comparison logs (adapters also short-circuit X-OpenWebUI-Task requests).
+# - Down backends just gray out in the model picker; start them first for a
+#   snappy list.
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.11.0
+    ports:
+      - "3000:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      WEBUI_AUTH: "false"
+      ENABLE_PERSISTENT_CONFIG: "false"
+      ENABLE_OLLAMA_API: "false"
+      ENABLE_OPENAI_API: "true"
+      OPENAI_API_BASE_URLS: >-
+        http://host.docker.internal:8101/v1;http://host.docker.internal:8102/v1;http://host.docker.internal:8103/v1;http://host.docker.internal:8104/v1;http://host.docker.internal:8105/v1;http://host.docker.internal:8106/v1;http://host.docker.internal:8107/v1;http://host.docker.internal:8108/v1;http://host.docker.internal:8109/v1;http://host.docker.internal:8110/v1;http://host.docker.internal:8111/v1;http://host.docker.internal:8112/v1
+      OPENAI_API_KEYS: "dummy;dummy;dummy;dummy;dummy;dummy;dummy;dummy;dummy;dummy;dummy;dummy"
+      ENABLE_TITLE_GENERATION: "false"
+      ENABLE_TAGS_GENERATION: "false"
+      ENABLE_FOLLOW_UP_GENERATION: "false"
+      ENABLE_AUTOCOMPLETE_GENERATION: "false"
+      ENABLE_RETRIEVAL_QUERY_GENERATION: "false"
+      ENABLE_EVALUATION_ARENA_MODELS: "false"
+    volumes:
+      - open-webui:/app/backend/data
+
+volumes:
+  open-webui: {}

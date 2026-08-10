@@ -6,10 +6,21 @@
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design's `gemini-flash`/`gemini-pro` defaults apply ONLY to voice mode; **text mode must run `LiteLlm('openai/gpt-5.4-mini')`** for fairness.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8105 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
 > * **Voice:** `-voice` target: Gemini Live native-audio per the design (`GOOGLE_API_KEY` required; log the Gemini model — this is the allowed voice exception).
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — Cloud Trace / OTel (optional, off by default) — is additional and never read by the analyzer.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — the masked JSONL from `shared/logging.py` remains the sole source for core comparison tables, while native OTel telemetry runs ON by default (`TELEMETRY_ENABLED=true`) as its own comparison dimension (see "As built" below).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** Serve through the shared adapter calling `Runner.run_async` directly; `adk web` stays a dev-only tool, not the comparison surface.
 
+## As built (2026-08-10)
+
+Implementation lives in `solutions/google_adk/`; build notes in `docs/google-adk/practice.md`, deviations in `docs/google-adk/deviations.md`.
+
+* **Kept:** `RileyOrchestrator(BaseAgent)` dispatching 4 per-state `LlmAgent`s; `before_tool_callback` gates + `redact_predisclosure` (`after_model_callback`); tools writing `tool_context.state`; served as harmonized — `TurnHandler` (`Runner.run_async` per turn) behind the shared adapter, port 8105, `runtime=embedded`, prompts from `prompts/` (PROMPT_VERSION 1.0).
+* **Changed:** text runs `LiteLlm("openai/gpt-5.4-mini")`, low reasoning, from `shared/config.py` (fairness override); `FallbackModelPlugin` off — cross-provider replay via LiteLLM adds retry-policy differences, failures surface as logged errors; deterministic handler prechecks (cease-contact, attempt caps) + `StreamGuard` with a live `verified` lookup back the callback gates; `evaluate_offer` takes an explicit `deferral_days`; `InMemorySessionService` for comparison runs.
+* **KB retrieval:** ADK's native RAG is Vertex-only (no local primitive) → shared engine `data/kb.py` behind the `KB_RETRIEVAL` knob (`shared-vector` default, keyword fallback); the retrieval label rides in each `tool_call` payload.
+* **Observability:** dual-track — masked JSONL is the sole source for core tables; native side is ADK's env-driven OTel: `telemetry.pin_env(config, slug="google-adk")` pins `OTEL_SERVICE_NAME=riley-google-adk`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` points at the local collector, then `google.adk.telemetry.setup.maybe_set_otel_providers()` + `telemetry.attach_context_processor()`. Cloud Trace / `adk web` dashboards out of scope; token attrs use Gemini-flavored `gen_ai` fields even via LiteLLM; span-content flags off (ADK default).
+* **Voice:** native Gemini Live bridge (`run_live`, flattened single agent) on port 8205 — the allowed realtime-model exception (`gemini-2.5-flash-native-audio-preview-12-2025`, needs `GOOGLE_API_KEY`); the actual model is always logged.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 Target framework: **google-adk 2.5.0** (Python 3.10+), docs at https://adk.dev/. Checked 2026-08-04.
 

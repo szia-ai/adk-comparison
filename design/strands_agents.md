@@ -6,8 +6,20 @@
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — the design defaults to Bedrock/Claude — for text mode use Strands' OpenAI model class with the shared default so no AWS account is required; Bedrock/AWS pieces are optional.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8103 (in-process, `runtime=embedded`); frontends are the shared Open WebUI + voice page.
 > * **Voice:** `-voice` target allowed via the experimental `BidiAgent` with the OpenAI Realtime bidi model (log the experimental-namespace caveat); Nova Sonic only if AWS creds exist.
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — OpenTelemetry (the design's `localhost:4318` collector is optional, off by default) — is additional and never read by the analyzer.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — the masked JSONL via `shared/logging.py` (PII masking mandatory) is the sole source for core comparison tables, and native OTel telemetry runs ON by default to the local collector as its own comparison dimension.
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
+
+## As built (2026-08-10)
+
+Implementation lives in `solutions/strands/`; build notes in `docs/strands/practice.md`, deviations in `docs/strands/deviations.md`. Served as a TurnHandler behind the shared adapter on port 8103 (`runtime=embedded`), model `gpt-5.4-mini` (low) via `OpenAIModel` from `shared/config.py`, prompt from `prompts/` (`PROMPT_VERSION` 1.0).
+
+* **Kept:** one `Agent` per session running the combined-prompt single-agent variant, phase in `agent.state` mutated only by tools; `PhaseGate` hook cancels out-of-phase tool calls at the tool boundary (`ALLOWED_TOOLS` per phase); `SlidingWindowConversationManager(40)`.
+* **Changed:** Bedrock Haiku→Sonnet replaced by the shared OpenAI default with the fallback chain off (no AWS required; avoids retry-policy drift); negotiation-turn counting moved from `BeforeInvocationEvent` to the handler (uniform user-turn semantics); deterministic handler prechecks for cease-contact and the negotiation cap; `StreamGuard` does a live verified-flag lookup (`verify_identity` can flip it mid-turn); `FileSessionManager` off for comparison runs (in-process sessions only). `ModelCallLogger`/`ToolErrorLogger` hooks feed the shared JSONL.
+* **KB retrieval:** shared engine `data/kb.py` behind the `KB_RETRIEVAL` knob (strands has no native local retrieval primitive); label `shared-vector` logged in the `tool_call` payload.
+* **Observability:** dual-track — masked JSONL is the sole source for core tables; native telemetry is pure OTel via `StrandsTelemetry().setup_otlp_exporter()` to the local collector, `pin_env` pins `OTEL_SERVICE_NAME=riley-strands`, `Agent` `trace_attributes` carry riley ids, spans carry gen_ai semconv incl. token counts. No vendor dashboard (local Jaeger debug profile for eyeballing).
+* **Voice:** native experimental `BidiAgent` bridge (`solutions/strands/voice.py`, `WS /voice` on port 8203) using the OpenAI Realtime bidi model (`gpt-realtime`), same tools + PhaseGate.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 
 Target framework: **Strands Agents Python SDK 1.50.2** (strandsagents.com), with `strands-agents-tools 0.8.0` and `strands-agents-evals 0.2.1`.

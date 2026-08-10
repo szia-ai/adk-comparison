@@ -5,10 +5,22 @@
 > * **Location & shared assets:** code in `solutions/<slug>/`; prompts from `prompts/` (with `PROMPT_VERSION`), fixtures from `data/`, config+logger from `shared/`.
 > * **Models:** text mode uses the shared default from `shared/config.py` (`gpt-5.4-mini`, low reasoning) — configure the platform's BYO OpenAI key with the shared default; record it in `docs/falcon-builder/`.
 > * **Serving:** replace any CLI/frontend instructions below with the OpenAI-compatible streaming adapter on port 8112 (**proxied SaaS**: build on falconbuilder.dev per the design's numbered steps; the adapter calls the webhook/Test URL via `FALCON_*` env (`runtime=proxied`)); frontends are the shared Open WebUI + voice page.
-> * **Voice:** No `-voice` target (the ElevenLabs integration stays documentation-only).
-> * **Logging:** emit the common JSONL schema via `shared/logging.py` (PII masking mandatory). Native tracing — the platform's run drawer only; the proxy's JSONL is the comparison source — is additional and never read by the analyzer.
+> * **Voice:** the generic STT→agent→TTS wrapper provides a `-voice` target (`make falcon-backend-voice`, WS port 8212); the ElevenLabs integration stays documentation-only. Every spoken turn spends webhook executions — watch the budget.
+> * **Logging:** dual-track per the root `CLAUDE.md` Logging section — the proxy emits the masked JSONL (sole source for core comparison tables); native telemetry is scored as its own dimension, and falcon's is the documented gap (no export path — see "As built" below).
 > * **UAT:** the shared persona harness in `tests/` is the comparison's quality source; the solution-native evaluation below is optional showcase material for `docs/`.
 > * **Solution-specific:** No workflow export exists — commit Skills `.zip` exports plus the node-by-node build doc and screenshots under `docs/falcon-builder/`. Free tier = 250 executions/month: run the UAT harness with reduced `--sessions` (fairness rule 6).
+
+## As built (2026-08-10)
+
+Repo side as built in `solutions/falcon/`; the SaaS app itself is hand-built on falconbuilder.dev per `docs/falcon-builder/build_guide.md` (**build pending** — no workflow export exists, so the guide + screenshots + Skill zips are the reproducibility artifact); deviations in `docs/falcon-builder/deviations.md`.
+
+* **Kept:** the proxied shape as planned — adapter on port 8112 (`runtime=proxied`) POSTs `{session_id, debtor_id, message}` to `FALCON_WEBHOOK_URL` (Bearer `FALCON_TOKEN` if protected) and parses the `{"reply", "state", "outcome"}` envelope; the SaaS plan (Postgres-persisted state + `Switch` routing, four helper workflows as HTTP tools, Agent Loop NEGOTIATION, scripted pre-verification replies) carries into the build guide node-for-node.
+* **Changed:** shared `gpt-5.4-mini` (+ `gpt-5.4` retry prompts) replaces the design's Haiku/Sonnet; `FALCON_DEBTOR_ID` (default `alex-1`) names the debtor seeded in Falcon's external Postgres, with the rules constants pasted verbatim into Code nodes; Falcon webhooks don't stream, so the proxy synthesizes one SSE chunk (TTFT degenerate); the free-tier budget caps UAT at `make uat SOLUTION=falcon SESSIONS=1` (250 executions/month, ~15–25 per session).
+* **KB retrieval:** inside the SaaS platform — managed knowledge store `riley-objections` fed from `data/objections.md` (one chunk per `##` section; Top K 3, Min Score 0.3) via the Agent Loop's built-in `search_knowledge`, not the shared store.
+* **Observability:** the documented gap — Falcon has no export path (no OTel, no log API): `app.py` records `telemetry.set_status("falcon", enabled=False, mechanism="none — SaaS run drawer + MCP reads only")`; the falconbuilder.dev run drawer (30-day retention on Pro) is the only inspection surface, and PHI/PII redaction is Enterprise-only, so synthetic sessions only. The availability matrix scores falcon empty; the masked JSONL keeps the core comparison unaffected.
+* **Voice:** the generic wrapper target exists (`make falcon-backend-voice`, WS port 8212, STT → chat proxy → TTS) but every spoken turn spends webhook executions — mind the 250/month budget.
+
+The body below is the original pre-implementation design, kept verbatim.
 
 
 Solution: **Falcon Builder** (NeoSky AI) — no-code SaaS, falconbuilder.dev. Platform state 2026-08-04.

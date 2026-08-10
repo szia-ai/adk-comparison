@@ -1,0 +1,35 @@
+# otel-collector config for the Riley comparison (`make otel-up`).
+# Contract: every span lands as one OTLP-JSON line in /telemetry/spans.jsonl,
+# which analysis/telemetry.py parses. Jaeger (debug profile) is optional sugar.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  file/spans:
+    path: /telemetry/spans.jsonl
+    rotation:
+      max_megabytes: 64
+      max_backups: 16
+    format: json
+    flush_interval: 1s
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/spans]
