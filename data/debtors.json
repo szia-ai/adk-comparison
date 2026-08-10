@@ -1,0 +1,20 @@
+[
+  {
+    "id": "D-001",
+    "name": "Alex Johnson",
+    "dob": "1985-03-12",
+    "account_last4": "4821",
+    "balance": 2400.0,
+    "days_overdue": 92,
+    "creditor": "Aurora Retail Card"
+  },
+  {
+    "id": "D-002",
+    "name": "Sam Rivera",
+    "dob": "1990-11-02",
+    "account_last4": "7310",
+    "balance": 860.0,
+    "days_overdue": 45,
+    "creditor": "Aurora Retail Card"
+  }
+]

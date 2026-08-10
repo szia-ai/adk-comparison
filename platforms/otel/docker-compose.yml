@@ -1,0 +1,28 @@
+# Local telemetry sink for all 12 solutions (`make otel-up`).
+# Spans land in ../../telemetry/spans.jsonl (gitignored) for the notebook.
+# `COMPOSE_PROFILES=debug make otel-up` also starts Jaeger (UI on :16686);
+# point solutions at Jaeger directly if you want live trace eyeballing:
+# it is NOT in the default pipeline so its absence never queues exports.
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.116.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    user: "0"   # the bind mount must be writable (default uid 10001 isn't)
+    ports:
+      - "4318:4318"   # OTLP http (all Python solutions, dify, n8n)
+      - "4317:4317"   # OTLP grpc (receiver only)
+    volumes:
+      - ./config.yaml:/etc/otelcol/config.yaml:ro
+      - ../../telemetry:/telemetry
+    # No compose healthcheck: the contrib image is FROM scratch (no shell,
+    # no wget). Probe from the host instead: curl http://localhost:13133/
+
+  jaeger:
+    image: jaegertracing/jaeger:2.3.0
+    profiles: [debug]
+    ports:
+      - "16686:16686"  # UI
+      # OTLP http ingest for live eyeballing: run a backend with
+      # OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4319 to see its spans
+      # here (that run then skips the collector file — it's either/or).
+      - "4319:4318"

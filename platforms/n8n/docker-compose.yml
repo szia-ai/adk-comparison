@@ -1,0 +1,27 @@
+# n8n stack for the Riley build (`make n8n-up`).
+#
+# The n8n_data volume holds the instance's encryption key — pin
+# N8N_ENCRYPTION_KEY in .env so credentials survive volume rebuilds.
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.28.5
+    ports:
+      - "5678:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      GENERIC_TIMEZONE: ${TZ:-Europe/Budapest}
+      # Native telemetry -> local collector (make otel-up). Linux: add
+      # extra_hosts host-gateway (see README).
+      N8N_OTEL_ENABLED: "true"
+      N8N_OTEL_EXPORTER_OTLP_ENDPOINT: http://host.docker.internal:4318
+    volumes:
+      - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  n8n_data: {}

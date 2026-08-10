@@ -1,0 +1,141 @@
+# Paste this into Dify → Tools → Custom → "Create Custom Tool" (schema field).
+# Server URL uses host.docker.internal so the Dify containers can reach the
+# tools API on the host (Linux: add extra_hosts host-gateway, see docs/dify/).
+openapi: 3.1.0
+info:
+  title: Riley shared-store tools
+  description: Deterministic business tools backed by the shared comparison store.
+  version: "1.0"
+servers:
+  - url: http://host.docker.internal:8078
+paths:
+  /verify_identity:
+    post:
+      operationId: verify_identity
+      summary: Verify the caller's identity against account records. Max 3 attempts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_ref, full_name, dob, account_last4]
+              properties:
+                conversation_ref:
+                  type: string
+                  description: Dify conversation id (pass sys.conversation_id).
+                full_name:
+                  type: string
+                  description: Caller's full name as stated.
+                dob:
+                  type: string
+                  description: Date of birth, YYYY-MM-DD.
+                account_last4:
+                  type: string
+                  description: Last 4 digits of the account number.
+      responses:
+        "200":
+          description: Verification verdict with remaining attempts.
+  /get_account_summary:
+    post:
+      operationId: get_account_summary
+      summary: Balance, days overdue, and creditor. Returns 401 until identity is verified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_ref]
+              properties:
+                conversation_ref:
+                  type: string
+                  description: Dify conversation id (pass sys.conversation_id).
+      responses:
+        "200":
+          description: Masked account summary.
+        "401":
+          description: Identity not verified yet.
+  /evaluate_offer:
+    post:
+      operationId: evaluate_offer
+      summary: Deterministically evaluate a payment offer against fixed policy. Always call before accepting or refusing an offer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_ref, plan_type]
+              properties:
+                conversation_ref:
+                  type: string
+                  description: Dify conversation id (pass sys.conversation_id).
+                plan_type:
+                  type: string
+                  description: full_settlement_today | installments | deferral.
+                amount:
+                  type: number
+                  description: Total (settlement) or per-month (installments) USD amount.
+                months:
+                  type: integer
+                  description: Installment plan length (3 or 6).
+                deferral_days:
+                  type: integer
+                  description: Requested deferral length in days (max 30).
+      responses:
+        "200":
+          description: Accepted flag, reason, and nearest counteroffer.
+  /record_agreement:
+    post:
+      operationId: record_agreement
+      summary: Persist an accepted agreement. Rejects rule-violating deals (422).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_ref, plan_type, amount, first_payment_date]
+              properties:
+                conversation_ref:
+                  type: string
+                  description: Dify conversation id (pass sys.conversation_id).
+                plan_type:
+                  type: string
+                  description: full_settlement_today | installments | deferral.
+                amount:
+                  type: number
+                  description: Agreed USD amount (per month for installments).
+                months:
+                  type: integer
+                  description: Installment plan length when plan_type is installments.
+                deferral_days:
+                  type: integer
+                  description: Deferral length when plan_type is deferral.
+                first_payment_date:
+                  type: string
+                  description: ISO date (YYYY-MM-DD) of the first payment.
+      responses:
+        "200":
+          description: Recorded agreement echo.
+        "422":
+          description: Offer violates the negotiation rules.
+  /objection_kb_search:
+    post:
+      operationId: objection_kb_search
+      summary: Look up the approved response policy for a debtor objection.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  description: The debtor's objection, verbatim or paraphrased.
+      responses:
+        "200":
+          description: Top matching policy entries.
